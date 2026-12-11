@@ -1,0 +1,12 @@
+{
+  "name": "rumaysho-pay-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contoh backend integrasi pembayaran Rumaysho Academy: GoPay, DANA, OVO (wallet linking + saldo) dan VA BI SNAP BCA, BRI, CIMB Niaga",
+  "main": "src/index.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node test/e2e.js"
+  }
+}

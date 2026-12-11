@@ -1,0 +1,28 @@
+# umum
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# backend
+backend/node_modules/
+backend/keys/
+backend/data/
+.env
+
+# android (Kotlin)
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+local.properties
+*.jks
+*.keystore
+
+# flutter
+flutter/build/
+flutter/.dart_tool/
+flutter/.flutter-plugins
+flutter/.flutter-plugins-dependencies
+flutter/android/.gradle/
+flutter/android/app/build/
