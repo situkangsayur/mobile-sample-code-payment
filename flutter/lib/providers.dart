@@ -2,7 +2,7 @@
 // Isinya sama dengan Providers.kt di aplikasi Kotlin. Menambah penyedia cukup menambah entri di sini.
 import 'package:flutter/material.dart';
 
-enum Kind { wallet, va }
+enum Kind { wallet, va, qris }
 
 class Endpoint {
   const Endpoint(this.label, this.path);
@@ -212,9 +212,30 @@ class Providers {
     ],
   );
 
+  static const qris = ProviderSpec(
+    code: 'qris', method: 'qris', name: 'QRIS', kind: Kind.qris, color: Color(0xFFC8102E),
+    integration: "BI SNAP · QRIS MPM dinamis lewat bank/PJP acquirer",
+    flowNotes: [
+      "Rumaysho mendaftar sebagai merchant QRIS di satu acquirer (misalnya BRI, BCA, CIMB Niaga, atau PJP) dan mendapat NMID.",
+      "Saat checkout, backend memanggil qr-mpm-generate; acquirer mengembalikan string QRIS dengan nominal terkunci.",
+      "Aplikasi menampilkan string itu sebagai gambar QR. Berlaku 15 menit, sekali pakai.",
+      "Pembeli memindai dari aplikasi bank atau e-wallet apa pun yang mendukung QRIS.",
+      "Acquirer mengirim qr-mpm-notify bertanda tangan; backend mencocokkan nominal dan menandai lunas. qr-mpm-query dipakai bila notifikasi terlambat.",
+    ],
+    endpoints: [
+      Endpoint("Access token B2B", "POST /v1.0/access-token/b2b"),
+      Endpoint("Generate QR", "POST /v1.0/qr/qr-mpm-generate"),
+      Endpoint("Query status", "POST /v1.0/qr/qr-mpm-query"),
+      Endpoint("Notifikasi (dipanggil acquirer)", "POST /v1.0/qr/qr-mpm-notify"),
+      Endpoint("Contoh path BRI", "POST /v1.0/qr-dynamic-mpm/qr-mpm-generate-qr"),
+    ],
+    docsUrl: 'https://apidevportal.aspi-indonesia.or.id/api-services',
+    registerUrl: 'https://developers.bri.co.id/en/snap-bi/apidocs-qris-mpm-dinamis-snap-bi',
+  );
+
   static const wallets = [gopay, dana, ovo];
   static const banks = [bca, bri, cimb];
-  static const all = [...wallets, ...banks];
+  static const all = [...wallets, qris, ...banks];
   static ProviderSpec byMethod(String m) => all.firstWhere((p) => p.method == m);
   static ProviderSpec? byCode(String c) => all.where((p) => p.code == c).firstOrNull;
 }

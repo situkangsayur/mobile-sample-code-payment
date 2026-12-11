@@ -18,6 +18,7 @@ sealed interface Screen {
     data class Checkout(val course: Course) : Screen
     data class Web(val url: String, val title: String, val purpose: Purpose) : Screen
     data class Va(val orderId: String) : Screen
+    data class Qris(val orderId: String) : Screen
     data class Receipt(val orderId: String) : Screen
 }
 
@@ -26,6 +27,7 @@ sealed interface Purpose {
     data class Link(val spec: ProviderSpec, val state: String, val resume: Course?) : Purpose
     data class Pay(val orderId: String) : Purpose
     data class BankSimulator(val orderId: String) : Purpose
+    data class QrisSimulator(val orderId: String) : Purpose
 }
 
 enum class Tab { HOME, ORDERS, ACCOUNT }
@@ -94,6 +96,7 @@ class PayViewModel : ViewModel() {
         when {
             o.status == "FAILED" -> message = "Pembayaran gagal: ${o.error}"
             spec.kind == Kind.VA -> { screen = Screen.Va(o.id); watch(o.id) }
+            spec.kind == Kind.QRIS -> { screen = Screen.Qris(o.id); watch(o.id) }
             o.redirectUrl != null -> openWeb(o.redirectUrl, "Konfirmasi ${spec.name}", Purpose.Pay(o.id))
             else -> { screen = Screen.Receipt(o.id); watch(o.id) }
         }
@@ -101,7 +104,11 @@ class PayViewModel : ViewModel() {
 
     fun openOrder(o: Order) {
         current = o
-        screen = if (o.status == "PENDING" && o.va != null) Screen.Va(o.id) else Screen.Receipt(o.id)
+        screen = when {
+            o.status == "PENDING" && o.va != null -> Screen.Va(o.id)
+            o.status == "PENDING" && o.qris != null -> Screen.Qris(o.id)
+            else -> Screen.Receipt(o.id)
+        }
         if (o.status == "PENDING") watch(o.id)
     }
 
@@ -109,6 +116,12 @@ class PayViewModel : ViewModel() {
         val bank = Providers.byMethod(o.method).code
         val sim = BuildConfig.BACKEND_URL.replace(":8787", ":9797")
         openWeb("$sim/mock/bank?bank=$bank&va=${o.va?.number}&amount=${o.amount}", "Simulasi m-Banking", Purpose.BankSimulator(o.id))
+    }
+
+    /** Demo: meniru pembeli yang memindai QR dari aplikasi bank/e-wallet lain. */
+    fun simulateQrisScan(o: Order) {
+        val sim = BuildConfig.BACKEND_URL.replace(":8787", ":9797")
+        openWeb("$sim/mock/qris/pay?qr=${Uri.encode(o.qris?.content)}", "Simulasi scan QRIS", Purpose.QrisSimulator(o.id))
     }
 
     private fun openWeb(url: String, title: String, p: Purpose) {
@@ -128,6 +141,7 @@ class PayViewModel : ViewModel() {
             }
             is Purpose.Pay -> { screen = Screen.Receipt(purpose.orderId); watch(purpose.orderId) }
             is Purpose.BankSimulator -> { screen = Screen.Va(purpose.orderId); watch(purpose.orderId) }
+            is Purpose.QrisSimulator -> { screen = Screen.Qris(purpose.orderId); watch(purpose.orderId) }
             null -> {}
         }
     }
@@ -135,6 +149,7 @@ class PayViewModel : ViewModel() {
     fun closeWeb() {
         when (val p = pendingPurpose) {
             is Purpose.BankSimulator -> { screen = Screen.Va(p.orderId); watch(p.orderId) }
+            is Purpose.QrisSimulator -> { screen = Screen.Qris(p.orderId); watch(p.orderId) }
             is Purpose.Pay -> { screen = Screen.Receipt(p.orderId); watch(p.orderId) }
             is Purpose.Link -> screen = p.resume?.let { Screen.Checkout(it) } ?: Screen.Tabs
             null -> back()
@@ -149,7 +164,7 @@ class PayViewModel : ViewModel() {
             repeat(150) {
                 runCatching { api.order(orderId) }.getOrNull()?.let { o ->
                     current = o
-                    if (o.status == "PAID" && screen is Screen.Va) screen = Screen.Receipt(o.id)
+                    if (o.status == "PAID" && (screen is Screen.Va || screen is Screen.Qris)) screen = Screen.Receipt(o.id)
                     if (o.status != "PENDING") { loadWallets(); orders = api.orders(); return@launch }
                 }
                 delay(2000)

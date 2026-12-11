@@ -9,10 +9,11 @@ const store = require('./store');
 const sig = require('./snap/signature');
 const wallet = require('./services/wallet');
 const bank = require('./services/bank');
+const qris = require('./services/qris');
 const { createServer } = require('./http');
 
 const app = createServer('app');
-const METHODS = [...wallet.WALLETS, ...bank.BANKS.map((b) => `va_${b}`)];
+const METHODS = [...wallet.WALLETS, ...bank.BANKS.map((b) => `va_${b}`), 'qris'];
 
 // Demo: identitas pengguna dari header. Di produksi ambil dari sesi/JWT login aplikasi.
 const userOf = (ctx) => ctx.headers['x-user-id'] || 'u-demo';
@@ -21,7 +22,7 @@ const userOf = (ctx) => ctx.headers['x-user-id'] || 'u-demo';
 app.get('/api/debug/trace', (ctx) => require('./trace').list({ provider: ctx.query.provider, since: Number(ctx.query.since || 0), limit: Number(ctx.query.limit || 50) }));
 app.get('/api/health', () => ({ ok: true, mock: cfg.MOCK_MODE }));
 app.get('/api/courses', () => store.courses);
-app.get('/api/payment-methods', () => METHODS.map((m) => ({ code: m, name: m.startsWith('va_') ? `VA ${cfg.providers[m.slice(3)].name}` : cfg.providers[m].name, type: m.startsWith('va_') ? 'VA' : 'WALLET' })));
+app.get('/api/payment-methods', () => METHODS.map((m) => ({ code: m, name: m.startsWith('va_') ? `VA ${cfg.providers[m.slice(3)].name}` : cfg.providers[m].name, type: m.startsWith('va_') ? 'VA' : (m === 'qris' ? 'QRIS' : 'WALLET') })));
 
 app.get('/api/wallets', (ctx) => wallet.listWallets(userOf(ctx)));
 app.get('/api/wallets/:p', (ctx) => wallet.summary(userOf(ctx), mustWallet(ctx.params.p)));
@@ -44,6 +45,9 @@ app.post('/api/checkout', async (ctx) => {
     if (method.startsWith('va_')) {
       const va = await bank.createVa(method.slice(3), order, ctx.body.customerName || 'Santri Rumaysho');
       order.va = { bank: cfg.providers[va.bank].name, number: va.displayNo, expiredDate: va.expiredDate };
+    } else if (method === 'qris') {
+      const q = await qris.createQris(order);
+      order.qris = { content: q.content, referenceNo: q.referenceNo, expiredDate: q.expiredDate, merchantName: cfg.QRIS.merchantName, nmid: cfg.QRIS.nmid };
     } else {
       const r = await wallet.pay(userId, method, order);
       order.redirectUrl = r.redirectUrl;
@@ -157,6 +161,22 @@ for (const w of ['dana', 'ovo']) {
     return snapResp(ctx, 200, '56', '00', 'Successful');
   });
 }
+
+// Acquirer QRIS -> merchant: notifikasi pembayaran QR (signature asimetris dari acquirer)
+app.post('/snap/qris/v1.0/qr/qr-mpm-notify', (ctx) => {
+  const p = cfg.providers.qris;
+  const ok = sig.verifyNotify(p.providerPublicKey(), 'POST', ctx.path.replace('/snap/qris', ''), ctx.raw, ctx.headers['x-timestamp'], ctx.headers['x-signature']);
+  if (!ok) return snapResp(ctx, 401, '52', '00', 'Unauthorized. Signature');
+  const o = store.db.orders[ctx.body.originalPartnerReferenceNo];
+  if (!o || o.method !== 'qris') return snapResp(ctx, 404, '52', '01', 'Transaction Not Found');
+  if (Number(ctx.body.amount.value) !== o.amount) return snapResp(ctx, 400, '52', '01', 'Invalid Amount');
+  if (ctx.body.latestTransactionStatus === '00') {
+    const issuer = (ctx.body.additionalInfo || {}).issuerName;
+    o.qris.issuer = issuer;
+    markPaid(o.id, issuer ? `QRIS (${issuer})` : 'QRIS');
+  } else { o.status = 'FAILED'; store.save(); }
+  return snapResp(ctx, 200, '52', '00', 'Successful');
+});
 
 // GoPay Tokenization -> merchant: HTTP notification. signature_key = SHA512(order_id+status_code+gross_amount+ServerKey)
 app.post('/gopay/notify', (ctx) => {

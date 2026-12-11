@@ -34,7 +34,7 @@ const rupiah = (n) => 'Rp' + Number(n).toLocaleString('id-ID');
 const resp = (ctx, http, svc, cs, msg, extra = {}) => ctx.send(http, { responseCode: `${http}${svc}${cs}`, responseMessage: msg, ...extra });
 
 // ---------- Halaman HTML sederhana (meniru halaman otorisasi/PIN penyedia) ----------
-const COLORS = { dana: '#118EEA', ovo: '#4C3494', gopay: '#00AA13', bca: '#005BAA', bri: '#00529C', cimb: '#7A0A0A' };
+const COLORS = { qris: '#C8102E', dana: '#118EEA', ovo: '#4C3494', gopay: '#00AA13', bca: '#005BAA', bri: '#00529C', cimb: '#7A0A0A' };
 function page(wallet, title, inner) {
   const c = COLORS[wallet] || '#333';
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
@@ -353,6 +353,105 @@ async function bankPaysVa(bank, vaNo, amount) {
   });
   const ok = pay.json.responseCode === '2002500';
   return { ok, message: ok ? `${rupiah(amount)} ke VA ${vaNo} berhasil. Merchant menerima notifikasi.` : `Ditolak merchant: ${pay.json.responseMessage}` };
+}
+
+// ======================= QRIS MPM dinamis (acquirer, SNAP) =======================
+// String QRIS mengikuti EMVCo MPM: TLV (ID 2 digit, panjang 2 digit, nilai) dan CRC16-CCITT di tag 63.
+const tlv = (id, v) => `${id}${String(v.length).padStart(2, '0')}${v}`;
+function crc16(str) {
+  let crc = 0xffff;
+  for (const ch of Buffer.from(str, 'utf8')) {
+    crc ^= ch << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+function buildQris({ amount, reference }) {
+  const Q = cfg.QRIS;
+  const body = tlv('00', '01') + tlv('01', '12') // 12 = QR dinamis (sekali pakai)
+    + tlv('26', tlv('00', 'ID.CO.QRIS.WWW') + tlv('01', '936000000000000001') + tlv('02', Q.nmid) + tlv('03', 'UMI'))
+    + tlv('51', tlv('00', 'ID.CO.QRIS.WWW') + tlv('02', Q.nmid) + tlv('03', 'UMI'))
+    + tlv('52', Q.mcc) + tlv('53', '360') + tlv('54', String(amount)) + tlv('58', 'ID')
+    + tlv('59', Q.merchantName.slice(0, 25)) + tlv('60', Q.merchantCity.slice(0, 15)) + tlv('61', '16111')
+    + tlv('62', tlv('01', reference.slice(0, 25)) + tlv('07', Q.terminalId)) + '6304';
+  return body + crc16(body);
+}
+function parseQris(s) {
+  const out = {};
+  for (let i = 0; i < s.length;) { const id = s.slice(i, i + 2); const n = Number(s.slice(i + 2, i + 4)); out[id] = s.slice(i + 4, i + 4 + n); i += 4 + n; }
+  return out;
+}
+const qrRegistry = new Map(); // qrContent -> { partnerReferenceNo, amount, referenceNo, notifyUrl, exp, paid }
+{
+  const P = cfg.providers.qris.paths; const base = '/mock/qris';
+  sim.post(base + P.tokenB2B, (ctx) => {
+    if (!verifyB2BRequest(ctx)) return resp(ctx, 401, '73', '00', 'Unauthorized. Signature');
+    const token = crypto.randomBytes(24).toString('base64url');
+    b2bTokens.set(token, 'qris');
+    return resp(ctx, 200, '73', '00', 'Successful', { accessToken: token, tokenType: 'Bearer', expiresIn: '900' });
+  });
+  sim.post(base + P.generate, (ctx) => {
+    const err = verifyTransactional(ctx, 'qris', P.generate);
+    if (err) return resp(ctx, 401, '47', '00', err);
+    const amount = Math.round(Number(ctx.body.amount.value));
+    const referenceNo = 'QR' + Date.now() + crypto.randomInt(100, 999);
+    const qrContent = buildQris({ amount, reference: ctx.body.partnerReferenceNo });
+    qrRegistry.set(qrContent, { partnerReferenceNo: ctx.body.partnerReferenceNo, amount, referenceNo, paid: false,
+      exp: Date.parse(ctx.body.validityPeriod) || Date.now() + 900_000, notifyUrl: `${cfg.APP_PUBLIC_URL}/snap/qris/v1.0/qr/qr-mpm-notify` });
+    return resp(ctx, 200, '47', '00', 'Successful', { referenceNo, partnerReferenceNo: ctx.body.partnerReferenceNo, qrContent, merchantName: cfg.QRIS.merchantName });
+  });
+  sim.post(base + P.query, (ctx) => {
+    const err = verifyTransactional(ctx, 'qris', P.query);
+    if (err) return resp(ctx, 401, '51', '00', err);
+    const q = [...qrRegistry.values()].find((x) => x.partnerReferenceNo === ctx.body.originalPartnerReferenceNo);
+    if (!q) return resp(ctx, 404, '51', '01', 'Transaction Not Found');
+    return resp(ctx, 200, '51', '00', 'Successful', { originalReferenceNo: q.referenceNo, originalPartnerReferenceNo: q.partnerReferenceNo,
+      serviceCode: '47', latestTransactionStatus: q.paid ? '00' : '03', transactionStatusDesc: q.paid ? 'Success' : 'Pending', amount: { value: q.amount.toFixed(2), currency: 'IDR' } });
+  });
+}
+
+// "Aplikasi pembayar" tiruan: pengguna memindai QRIS dari aplikasi bank/e-wallet lain lalu membayar.
+const ISSUERS = ['DANA', 'OVO', 'GoPay', 'ShopeePay', 'LinkAja', 'BCA mobile', 'BRImo', 'Livin\' by Mandiri', 'OCTO Mobile'];
+sim.get('/mock/qris/pay', (ctx) => {
+  const qr = String(ctx.query.qr || '');
+  const q = qrRegistry.get(qr);
+  if (!q) return page('qris', 'Scan QRIS', '<div class="card">QR tidak dikenal atau sudah kedaluwarsa.</div>');
+  const t = parseQris(qr);
+  return page('qris', 'Scan QRIS', `<div class="card"><div class="muted">Bayar ke</div><div class="big">${t['59']}</div>
+    <div class="muted">${t['60']} · NMID ${cfg.QRIS.nmid}</div><p class="big">${rupiah(t['54'])}</p>
+    <div class="muted">QR dinamis, nominal terkunci. CRC ${t['63']} ${t['63'] === crc16(qr.slice(0, -4)) ? 'valid' : 'TIDAK valid'}</div></div>
+    <form class="card" method="post" action="/mock/qris/pay">${hidden({ qr })}
+    <label>Bayar dengan aplikasi</label><select name="issuer" style="width:100%;padding:12px;font-size:16px">${ISSUERS.map((i) => `<option>${i}</option>`).join('')}</select>
+    <label>PIN (demo: ${DEMO_PIN})</label><input name="pin" type="password" inputmode="numeric" maxlength="6"><button>Bayar</button></form>`);
+});
+sim.post('/mock/qris/pay', async (ctx) => {
+  const r = await qrisPay(ctx.body.qr, ctx.body.issuer, ctx.body.pin);
+  return page('qris', r.ok ? 'Pembayaran QRIS berhasil' : 'Gagal', `<div class="card"><div class="big">${r.ok ? 'Berhasil' : 'Gagal'}</div><p class="muted">${r.message}</p></div>`);
+});
+sim.post('/mock/qris/pay.json', async (ctx) => qrisPay(ctx.body.qr, ctx.body.issuer || 'DANA', ctx.body.pin || DEMO_PIN));
+
+async function qrisPay(qr, issuer, pin) {
+  const q = qrRegistry.get(qr);
+  if (!q) return { ok: false, message: 'QR tidak dikenal' };
+  if (pin !== DEMO_PIN) return { ok: false, message: 'PIN salah' };
+  if (q.paid) return { ok: false, message: 'QR sudah dibayar' };
+  if (Date.now() > q.exp) return { ok: false, message: 'QR kedaluwarsa' };
+  q.paid = true;
+  // acquirer -> merchant: qr-mpm-notify, ditandatangani kunci privat acquirer
+  const rel = '/v1.0/qr/qr-mpm-notify';
+  const body = {
+    originalReferenceNo: q.referenceNo, originalPartnerReferenceNo: q.partnerReferenceNo, latestTransactionStatus: '00',
+    transactionStatusDesc: 'Success', amount: { value: q.amount.toFixed(2), currency: 'IDR' },
+    additionalInfo: { issuerName: issuer, rrn: String(crypto.randomInt(1e11, 1e12 - 1)), paidTime: sig.snapTimestamp() },
+  };
+  const ts = sig.snapTimestamp();
+  const r = await httpJson(q.notifyUrl, {
+    headers: { 'X-TIMESTAMP': ts, 'X-SIGNATURE': sig.signNotify(providerPrivateKey(), 'POST', rel, body, ts),
+      'X-PARTNER-ID': cfg.providers.qris.partnerId, 'X-EXTERNAL-ID': sig.externalId(), 'CHANNEL-ID': '95221' },
+    body,
+  });
+  const ok = r.json.responseCode === '2005200';
+  return { ok, message: ok ? `${rupiah(q.amount)} dibayar dari ${issuer}. Merchant menerima notifikasi QRIS.` : `Ditolak merchant: ${r.json.responseMessage}` };
 }
 
 sim.get('/mock', () => page('dana', 'Simulator Penyedia Pembayaran', `<div class="card">

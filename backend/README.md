@@ -11,6 +11,7 @@ Contoh backend integrasi pembayaran **Rumaysho Academy** tanpa payment gateway p
 | BCA | BI SNAP VA (bill presentment) | endpoint merchant: token B2B, `transfer-va/inquiry`, `transfer-va/payment` |
 | BRI | BI SNAP BRIVA WS | `create-va` + notifikasi pembayaran |
 | CIMB Niaga | BI SNAP VA | `create-va` + notifikasi pembayaran |
+| QRIS | BI SNAP QRIS MPM dinamis (acquirer) | `qr-mpm-generate`, `qr-mpm-query`, menerima `qr-mpm-notify`; simulator membuat string EMVCo dengan CRC16 |
 
 ## Menjalankan demo (tanpa kredensial)
 
@@ -38,6 +39,7 @@ Akun demo: `081234567890`, PIN `123456`. Halaman simulator: http://127.0.0.1:979
    BCA_CLIENT_ID=...  BCA_CLIENT_SECRET=...  BCA_COMPANY_CODE=...  BCA_PUBLIC_KEY=keys/bca_public.pem
    BRI_BASE_URL=https://sandbox.partner.api.bri.co.id  BRI_CLIENT_ID=...  BRI_CLIENT_SECRET=...  BRI_PARTNER_SERVICE_ID=...
    CIMB_BASE_URL=<host sandbox dari portal api.cimbniaga.co.id>  CIMB_CLIENT_ID=...  CIMB_CLIENT_SECRET=...
+   QRIS_BASE_URL=<host acquirer>  QRIS_CLIENT_ID=...  QRIS_CLIENT_SECRET=...  QRIS_MERCHANT_ID=...  QRIS_NMID=...  QRIS_MERCHANT_NAME=...  QRIS_MERCHANT_CITY=...
    ```
 3. Cocokkan path endpoint di `src/config.js` dengan dokumentasi versi terbaru tiap penyedia
    (path bisa berbeda per environment, misalnya prefiks `/rest/redirection/` di DANA pre-production).
@@ -50,6 +52,7 @@ src/snap/signature.js   tanda tangan & verifikasi SNAP
 src/snap/client.js      klien SNAP (token B2B cache, token B2B2C, header lengkap)
 src/services/wallet.js  link, saldo, bayar, unlink untuk GoPay/DANA/OVO
 src/services/bank.js    pembuatan VA BCA/BRI/CIMB
+src/services/qris.js    QRIS MPM dinamis (generate, query)
 src/app.js              API untuk aplikasi + endpoint inbound SNAP (VA & notifikasi)
 src/simulator.js        simulator penyedia (hanya untuk demo)
 test/e2e.js             uji ujung-ke-ujung

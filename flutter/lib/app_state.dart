@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'api/payment_api.dart';
 import 'providers.dart';
 import 'screens/provider_webview.dart';
+import 'screens/qris_screen.dart';
 import 'screens/receipt_screen.dart';
 import 'screens/va_screen.dart';
 
@@ -69,8 +70,9 @@ class AppState extends ChangeNotifier {
       final o = await _busy(() => api.checkout(c.id, spec.method, customerName));
       if (!context.mounted) return;
       if (o.status == 'FAILED') return toast(context, 'Pembayaran gagal: ${o.error}');
-      if (o.isVa) {
-        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => VaScreen(orderId: o.id, initial: o)));
+      if (o.isVa || o.isQris) {
+        final page = o.isVa ? VaScreen(orderId: o.id, initial: o) : QrisScreen(orderId: o.id, initial: o);
+        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => page));
         return;
       }
       if (o.redirectUrl != null) {
@@ -86,7 +88,13 @@ class AppState extends ChangeNotifier {
   }
 
   void openOrder(BuildContext context, Order o) {
-    final page = o.status == 'PENDING' && o.isVa ? VaScreen(orderId: o.id, initial: o) : ReceiptScreen(orderId: o.id);
+    final Widget page = o.status != 'PENDING'
+        ? ReceiptScreen(orderId: o.id)
+        : o.isVa
+            ? VaScreen(orderId: o.id, initial: o)
+            : o.isQris
+                ? QrisScreen(orderId: o.id, initial: o)
+                : ReceiptScreen(orderId: o.id);
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
   }
 
@@ -95,6 +103,13 @@ class AppState extends ChangeNotifier {
     final bank = Providers.byMethod(o.method).code;
     final sim = backendUrl.replaceFirst(':8787', ':9797');
     await ProviderWebView.open(context, '$sim/mock/bank?bank=$bank&va=${o.vaNumber}&amount=${o.amount}', 'Simulasi m-Banking',
+        showDoneButton: true);
+  }
+
+  /// Demo: meniru pembeli yang memindai QR dari aplikasi bank/e-wallet lain.
+  Future<void> simulateQrisScan(BuildContext context, Order o) async {
+    final sim = backendUrl.replaceFirst(':8787', ':9797');
+    await ProviderWebView.open(context, '$sim/mock/qris/pay?qr=${Uri.encodeComponent(o.qrContent ?? '')}', 'Simulasi scan QRIS',
         showDoneButton: true);
   }
 

@@ -73,7 +73,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
           SectionCard(children: [
             KeyValue('No. pesanan', o.id),
             KeyValue('Kelas', o.title),
-            KeyValue('Metode', o.isVa ? 'VA ${o.vaBank}' : spec.name),
+            KeyValue('Metode', o.methodLabel(spec.name)),
             KeyValue('Waktu pesan', formatWib(o.createdAt)),
             if (o.paidAt != null) KeyValue('Waktu bayar', formatWib(o.paidAt)),
             if (spec.kind == Kind.wallet && paid) KeyValue('Sisa saldo ${spec.name}', rupiah(s.walletOf(spec)?.balance)),

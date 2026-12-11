@@ -1,7 +1,7 @@
 package com.rumayshoacademy.pay
 
 /** Jenis kanal: wallet (tautkan akun + saldo + direct debit) atau Virtual Account bank. */
-enum class Kind { WALLET, VA }
+enum class Kind { WALLET, VA, QRIS }
 
 data class Endpoint(val label: String, val path: String)
 
@@ -238,9 +238,34 @@ object Providers {
         ),
     )
 
+    val QRIS = ProviderSpec(
+        code = "qris",
+        method = "qris",
+        name = "QRIS",
+        kind = Kind.QRIS,
+        color = 0xFFC8102E,
+        integration = "BI SNAP · QRIS MPM dinamis lewat bank/PJP acquirer",
+        flowNotes = listOf(
+            "Rumaysho mendaftar sebagai merchant QRIS di satu acquirer (misalnya BRI, BCA, CIMB Niaga, atau PJP) dan mendapat NMID.",
+            "Saat checkout, backend memanggil qr-mpm-generate; acquirer mengembalikan string QRIS dengan nominal terkunci.",
+            "Aplikasi menampilkan string itu sebagai gambar QR. Berlaku 15 menit, sekali pakai.",
+            "Pembeli memindai dari aplikasi bank atau e-wallet apa pun yang mendukung QRIS.",
+            "Acquirer mengirim qr-mpm-notify bertanda tangan; backend mencocokkan nominal dan menandai lunas. qr-mpm-query dipakai bila notifikasi terlambat.",
+        ),
+        endpoints = listOf(
+            Endpoint("Access token B2B", "POST /v1.0/access-token/b2b"),
+            Endpoint("Generate QR", "POST /v1.0/qr/qr-mpm-generate"),
+            Endpoint("Query status", "POST /v1.0/qr/qr-mpm-query"),
+            Endpoint("Notifikasi (dipanggil acquirer)", "POST /v1.0/qr/qr-mpm-notify"),
+            Endpoint("Contoh path BRI", "POST /v1.0/qr-dynamic-mpm/qr-mpm-generate-qr"),
+        ),
+        docsUrl = "https://apidevportal.aspi-indonesia.or.id/api-services",
+        registerUrl = "https://developers.bri.co.id/en/snap-bi/apidocs-qris-mpm-dinamis-snap-bi",
+    )
+
     val WALLETS = listOf(GOPAY, DANA, OVO)
     val BANKS = listOf(BCA, BRI, CIMB)
-    val ALL = WALLETS + BANKS
+    val ALL = WALLETS + QRIS + BANKS
 
     fun byMethod(method: String) = ALL.first { it.method == method }
     fun byCode(code: String) = ALL.firstOrNull { it.code == code }

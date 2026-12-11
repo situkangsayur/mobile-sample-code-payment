@@ -70,7 +70,7 @@ class HomeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final pending = s.orders.where((o) => o.status == 'PENDING' && o.isVa).firstOrNull;
+    final pending = s.orders.where((o) => o.status == 'PENDING' && (o.isVa || o.isQris)).firstOrNull;
     final top = MediaQuery.of(context).padding.top;
     return RefreshIndicator(
       onRefresh: s.refresh,
@@ -123,7 +123,7 @@ class HomeTab extends StatelessWidget {
                 onTap: () => s.openOrder(context, pending),
                 leading: const Icon(Icons.schedule, color: pendingColor),
                 title: Text('Menunggu pembayaran ${rupiah(pending.amount)}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('VA ${pending.vaBank} · ${pending.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${pending.isVa ? 'VA ${pending.vaBank}' : 'QRIS'} · ${pending.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: const Icon(Icons.chevron_right),
               ),
             ),
@@ -226,7 +226,7 @@ class OrdersTab extends StatelessWidget {
                       ]),
                       Text(o.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                       Row(children: [
-                        Expanded(child: Text(o.isVa ? 'VA ${o.vaBank}' : Providers.byMethod(o.method).name, style: const TextStyle(fontSize: 12, color: Colors.grey))),
+                        Expanded(child: Text(o.methodLabel(Providers.byMethod(o.method).name), style: const TextStyle(fontSize: 12, color: Colors.grey))),
                         Text(rupiah(o.amount), style: const TextStyle(fontWeight: FontWeight.bold)),
                       ]),
                     ]),

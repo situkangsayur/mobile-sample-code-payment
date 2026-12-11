@@ -15,6 +15,8 @@ data class Course(val id: String, val title: String, val price: Long, val lesson
 data class WalletInfo(val linked: Boolean, val phone: String?, val balance: Long?, val error: String?)
 
 data class VaInfo(val bank: String, val number: String, val expiredDate: String)
+/** QRIS dinamis: [content] adalah string EMVCo yang dirender menjadi gambar QR di aplikasi. */
+data class QrisInfo(val content: String, val expiredDate: String, val merchantName: String, val nmid: String, val issuer: String?)
 
 data class Order(
     val id: String,
@@ -26,6 +28,7 @@ data class Order(
     val paidAt: String?,
     val redirectUrl: String?,
     val va: VaInfo?,
+    val qris: QrisInfo? = null,
     val error: String?,
 )
 
@@ -98,6 +101,7 @@ class PaymentApi(private val baseUrl: String, private val userId: String) {
         method = o.getString("method"), status = o.getString("status"), createdAt = o.optString("createdAt"),
         paidAt = o.str("paidAt"), redirectUrl = o.str("redirectUrl"),
         va = o.optJSONObject("va")?.let { VaInfo(it.getString("bank"), it.getString("number"), it.getString("expiredDate")) },
+        qris = o.optJSONObject("qris")?.let { QrisInfo(it.getString("content"), it.getString("expiredDate"), it.optString("merchantName"), it.optString("nmid"), it.optString("issuer").ifBlank { null }) },
         error = o.str("error"),
     )
 }

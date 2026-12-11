@@ -52,6 +52,14 @@ async function submitForm(pageUrl, fields) {
     console.log(`✓ VA ${b} ${order.va.number} dibayar -> LUNAS`);
   }
 
+  const qo = await api('POST', '/api/checkout', { courseId: 'C-ADAB-03', method: 'qris' });
+  assert.equal(qo.status, 'PENDING', JSON.stringify(qo));
+  assert(qo.qris.content.startsWith('000201010212'), qo.qris.content);
+  const qp = await (await fetch('http://127.0.0.1:9797/mock/qris/pay.json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qr: qo.qris.content, issuer: 'ShopeePay' }) })).json();
+  assert(qp.ok, JSON.stringify(qp));
+  assert.equal((await api('GET', `/api/orders/${qo.id}`)).status, 'PAID');
+  console.log(`✓ QRIS ${qo.id} dipindai ShopeePay -> LUNAS`);
+
   const wrong = await api('POST', '/api/checkout', { courseId: 'C-FIQIH-02', method: 'va_bca' });
   const r = await (await fetch('http://127.0.0.1:9797/mock/bank/pay.json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bank: 'bca', va: wrong.va.number, amount: 1000 }) })).json();
   assert(!r.ok); console.log('✓ VA BCA nominal salah ditolak:', r.message);

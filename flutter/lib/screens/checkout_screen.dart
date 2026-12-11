@@ -34,6 +34,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     Widget button;
     if (sel == null) {
       button = const FilledButton(onPressed: null, child: Text('Pilih metode'));
+    } else if (sel.kind == Kind.qris) {
+      button = FilledButton(onPressed: s.loading ? null : () => s.pay(context, c, sel), child: const Text('Tampilkan QRIS'));
     } else if (sel.kind == Kind.va) {
       button = FilledButton(onPressed: s.loading ? null : () => s.pay(context, c, sel), child: Text('Bayar via VA ${sel.name}'));
     } else if (w?.linked != true) {
@@ -91,6 +93,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             for (final p in Providers.wallets) _walletRow(s, p, c),
           ]),
           const SizedBox(height: 12),
+          SectionCard(title: 'QRIS', children: [
+            _MethodRow(Providers.qris, 'QRIS', 'Scan dari aplikasi bank atau e-wallet apa pun', Colors.grey, sel == Providers.qris,
+                () => setState(() => selected = Providers.qris)),
+          ]),
+          const SizedBox(height: 12),
           SectionCard(title: 'Virtual Account', children: [
             for (final p in Providers.banks) _MethodRow(p, 'VA ${p.name}', 'Dicek otomatis setelah bayar', Colors.grey, sel == p, () => setState(() => selected = p)),
           ]),
@@ -104,9 +111,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           const SizedBox(height: 12),
           if (sel != null)
             Text(
-                sel.kind == Kind.wallet
-                    ? 'PIN ${sel.name} dimasukkan di halaman ${sel.name}. Rumaysho Academy tidak pernah melihat PIN kamu.'
-                    : 'Pembayaran dicek otomatis setelah bank mengirim notifikasi. Tidak perlu unggah bukti transfer.',
+                switch (sel.kind) {
+                  Kind.wallet => 'PIN ${sel.name} dimasukkan di halaman ${sel.name}. Rumaysho Academy tidak pernah melihat PIN kamu.',
+                  Kind.qris => 'QR berlaku 15 menit untuk satu kali bayar. Nominal sudah terisi saat dipindai.',
+                  Kind.va => 'Pembayaran dicek otomatis setelah bank mengirim notifikasi. Tidak perlu unggah bukti transfer.',
+                },
                 style: const TextStyle(fontSize: 12, color: Colors.grey)),
         ]),
         if (s.loading) const LinearProgressIndicator(),

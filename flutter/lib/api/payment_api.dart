@@ -31,12 +31,18 @@ class Order {
   final String id, title, method, status, createdAt;
   final int amount;
   final String? redirectUrl, error, vaBank, vaNumber, vaExpired, paidAt;
+  // QRIS dinamis: qrContent adalah string EMVCo yang dirender menjadi gambar QR
+  final String? qrContent, qrExpired, qrMerchant, qrNmid, qrIssuer;
   Order.fromJson(Map<String, dynamic> j)
       : id = j['id'], title = j['title'], method = j['method'], status = j['status'],
         amount = (j['amount'] as num).toInt(), redirectUrl = j['redirectUrl'], error = j['error'],
         createdAt = j['createdAt'] ?? '', paidAt = j['paidAt'],
-        vaBank = j['va']?['bank'], vaNumber = j['va']?['number'], vaExpired = j['va']?['expiredDate'];
+        vaBank = j['va']?['bank'], vaNumber = j['va']?['number'], vaExpired = j['va']?['expiredDate'],
+        qrContent = j['qris']?['content'], qrExpired = j['qris']?['expiredDate'], qrMerchant = j['qris']?['merchantName'],
+        qrNmid = j['qris']?['nmid'], qrIssuer = j['qris']?['issuer'];
   bool get isVa => vaNumber != null;
+  bool get isQris => qrContent != null;
+  String methodLabel(String walletName) => isVa ? 'VA $vaBank' : isQris ? 'QRIS${qrIssuer != null ? ' · $qrIssuer' : ''}' : walletName;
 }
 
 class LinkStart {

@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -53,6 +54,7 @@ private val Bg = Color(0xFFF4F6F6)
 private val courseColors = listOf(Color(0xFF0F6E63), Color(0xFF6D4C9F), Color(0xFFB45F06), Color(0xFF1565C0))
 
 private fun ProviderSpec.brand() = Color(color)
+private fun ProviderSpec.label() = if (kind == Kind.VA) "VA $name" else name
 
 @Composable
 fun RumayshoPayApp(vm: PayViewModel) {
@@ -67,6 +69,7 @@ fun RumayshoPayApp(vm: PayViewModel) {
                 is Screen.Checkout -> CheckoutScreen(vm, s.course)
                 is Screen.Web -> ProviderWeb(vm, s)
                 is Screen.Va -> VaScreen(vm)
+                is Screen.Qris -> QrisScreen(vm)
                 is Screen.Receipt -> ReceiptScreen(vm)
             }
             if (vm.screen !is Screen.Tabs) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 90.dp))
@@ -132,7 +135,7 @@ private fun HomeTab(vm: PayViewModel, openLog: () -> Unit) {
                 }
             }
         }
-        val pending = vm.orders.firstOrNull { it.status == "PENDING" && it.va != null }
+        val pending = vm.orders.firstOrNull { it.status == "PENDING" && (it.va != null || it.qris != null) }
         if (pending != null) item {
             Card(onClick = { vm.openOrder(pending) }, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp).fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4DE))) {
@@ -141,7 +144,7 @@ private fun HomeTab(vm: PayViewModel, openLog: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Menunggu pembayaran ${rupiah(pending.amount)}", fontWeight = FontWeight.SemiBold)
-                        Text("VA ${pending.va?.bank} · ${pending.title}", fontSize = 12.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${if (pending.va != null) "VA ${pending.va.bank}" else "QRIS"} · ${pending.title}", fontSize = 12.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(Icons.Default.ChevronRight, null)
                 }
@@ -207,6 +210,7 @@ private fun CheckoutScreen(vm: PayViewModel, c: Course) {
                     when {
                         sel == null -> Button(onClick = {}, enabled = false) { Text("Pilih metode") }
                         sel.kind == Kind.VA -> Button(onClick = { vm.pay(c) }, enabled = !vm.loading) { Text("Bayar via VA ${sel.name}") }
+                        sel.kind == Kind.QRIS -> Button(onClick = { vm.pay(c) }, enabled = !vm.loading) { Text("Tampilkan QRIS") }
                         selWallet?.linked != true -> Button(onClick = { vm.link(sel, resume = c) }, colors = ButtonDefaults.buttonColors(containerColor = sel.brand())) { Text("Hubungkan ${sel.name}") }
                         (selWallet.balance ?: 0) < c.price -> Button(onClick = {}, enabled = false) { Text("Saldo tidak cukup") }
                         else -> Button(onClick = { vm.pay(c) }, enabled = !vm.loading) { Text("Bayar dengan ${sel.name}") }
@@ -236,6 +240,9 @@ private fun CheckoutScreen(vm: PayViewModel, c: Course) {
                     MethodRow(spec, spec.name, sub.first, sub.second, selected = sel == spec) { vm.selected = spec }
                 }
             }
+            Section("QRIS") {
+                MethodRow(Providers.QRIS, "QRIS", "Scan dari aplikasi bank atau e-wallet apa pun", Color.Gray, selected = sel == Providers.QRIS) { vm.selected = Providers.QRIS }
+            }
             Section("Virtual Account") {
                 Providers.BANKS.forEach { spec ->
                     MethodRow(spec, "VA ${spec.name}", "Dicek otomatis setelah bayar", Color.Gray, selected = sel == spec) { vm.selected = spec }
@@ -248,8 +255,11 @@ private fun CheckoutScreen(vm: PayViewModel, c: Course) {
                 KeyValue("Total", rupiah(c.price), bold = true)
             }
             sel?.let {
-                Text(if (it.kind == Kind.WALLET) "PIN ${it.name} dimasukkan di halaman ${it.name}. Rumaysho Academy tidak pernah melihat PIN kamu."
-                     else "Pembayaran dicek otomatis setelah bank mengirim notifikasi. Tidak perlu unggah bukti transfer.",
+                Text(when (it.kind) {
+                    Kind.WALLET -> "PIN ${it.name} dimasukkan di halaman ${it.name}. Rumaysho Academy tidak pernah melihat PIN kamu."
+                    Kind.QRIS -> "QR berlaku 15 menit untuk satu kali bayar. Nominal sudah terisi saat dipindai."
+                    Kind.VA -> "Pembayaran dicek otomatis setelah bank mengirim notifikasi. Tidak perlu unggah bukti transfer."
+                },
                     fontSize = 12.sp, color = Color.Gray)
             }
         }
@@ -346,6 +356,64 @@ private fun InstructionCard(ins: Instruction, va: String, amount: Long, expanded
     }
 }
 
+// ============================== QRIS ==============================
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QrisScreen(vm: PayViewModel) {
+    BackHandler { vm.back() }
+    val o = vm.current ?: return
+    val q = o.qris ?: return
+    val qr = remember(q.content) { qrBitmap(q.content, 720) }
+    var remaining by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(q.expiredDate) {
+        val end = parseTime(q.expiredDate, "Asia/Jakarta")
+        while (true) { remaining = (end - System.currentTimeMillis()).coerceAtLeast(0); delay(1000) }
+    }
+    Scaffold(containerColor = Bg, topBar = {
+        TopAppBar(title = { Text("Bayar dengan QRIS") }, navigationIcon = { IconButton(onClick = vm::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } })
+    }) { pad ->
+        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ProviderLogo(Providers.QRIS, size = 34)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(q.merchantName, fontWeight = FontWeight.Bold)
+                            Text("NMID ${q.nmid}", fontSize = 11.sp, color = Color.Gray)
+                        }
+                        StatusChip(o.status)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    androidx.compose.foundation.Image(qr, "Kode QRIS", modifier = Modifier.size(260.dp))
+                    Text(rupiah(o.amount), fontWeight = FontWeight.Bold, fontSize = 26.sp, color = RumayshoTeal)
+                    Text("Berlaku ${countdown(remaining).drop(3)} lagi", color = Pending, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Section("Cara bayar") {
+                listOf("Buka aplikasi bank atau e-wallet yang mendukung QRIS (DANA, OVO, GoPay, ShopeePay, BCA mobile, BRImo, dan lainnya).",
+                    "Pilih menu Scan / Bayar QRIS, lalu arahkan kamera ke kode di atas. Dari HP yang sama, simpan tangkapan layar lalu pilih \"unggah dari galeri\".",
+                    "Pastikan nama merchant ${q.merchantName} dan nominal ${rupiah(o.amount)}, lalu masukkan PIN.",
+                    "Halaman ini berpindah otomatis setelah pembayaran diterima.").forEachIndexed { i, t ->
+                    Row(Modifier.padding(vertical = 3.dp)) { Text("${i + 1}.", Modifier.width(22.dp), color = Color.Gray); Text(t, fontSize = 13.sp) }
+                }
+            }
+            OutlinedButton(onClick = { vm.simulateQrisScan(o) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.QrCodeScanner, null); Text("  Simulasi scan dari aplikasi lain (demo)")
+            }
+        }
+    }
+}
+
+/** Render string QRIS (EMVCo) menjadi bitmap dengan ZXing. Koreksi error level M sesuai spesifikasi QRIS. */
+private fun qrBitmap(content: String, size: Int): androidx.compose.ui.graphics.ImageBitmap {
+    val hints = mapOf(com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M, com.google.zxing.EncodeHintType.MARGIN to 1)
+    val m = com.google.zxing.qrcode.QRCodeWriter().encode(content, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints)
+    val px = IntArray(size * size) { if (m[it % size, it / size]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+    return android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
 // ============================== Struk ==============================
 @Composable
 private fun ReceiptScreen(vm: PayViewModel) {
@@ -368,7 +436,7 @@ private fun ReceiptScreen(vm: PayViewModel) {
         Section(null) {
             KeyValue("No. pesanan", o.id)
             KeyValue("Kelas", o.title)
-            KeyValue("Metode", if (o.va != null) "VA ${o.va.bank}" else spec.name)
+            KeyValue("Metode", when { o.va != null -> "VA ${o.va.bank}"; o.qris != null -> "QRIS" + (o.qris.issuer?.let { " · $it" } ?: ""); else -> spec.name })
             KeyValue("Waktu pesan", formatTime(o.createdAt, "UTC"))
             o.paidAt?.let { KeyValue("Waktu bayar", formatTime(it, "UTC")) }
             if (spec.kind == Kind.WALLET && o.status == "PAID") KeyValue("Sisa saldo ${spec.name}", rupiah(vm.walletOf(spec)?.balance))
@@ -398,7 +466,7 @@ private fun OrdersTab(vm: PayViewModel) {
                         }
                         Text(o.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row {
-                            Text(if (o.va != null) "VA ${o.va.bank}" else spec.name, fontSize = 12.sp, color = Color.Gray, modifier = Modifier.weight(1f))
+                            Text(if (o.va != null) "VA ${o.va.bank}" else spec.label(), fontSize = 12.sp, color = Color.Gray, modifier = Modifier.weight(1f))
                             Text(rupiah(o.amount), fontWeight = FontWeight.Bold)
                         }
                     }
@@ -449,7 +517,7 @@ private fun IntegrationCard(spec: ProviderSpec, open: (String) -> Unit) {
             ProviderLogo(spec)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (spec.kind == Kind.VA) "VA ${spec.name}" else spec.name, fontWeight = FontWeight.SemiBold)
+                Text(spec.label(), fontWeight = FontWeight.SemiBold)
                 Text(spec.integration, fontSize = 12.sp, color = Color.Gray)
             }
             Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
@@ -481,7 +549,7 @@ private fun ProviderWeb(vm: PayViewModel, s: Screen.Web) {
     BackHandler { vm.closeWeb() }
     Scaffold(topBar = {
         TopAppBar(title = { Text(s.title) }, navigationIcon = { IconButton(onClick = vm::closeWeb) { Icon(Icons.Default.Close, null) } },
-            actions = { if (s.purpose is Purpose.BankSimulator) TextButton(onClick = vm::closeWeb) { Text("Selesai") } })
+            actions = { if (s.purpose is Purpose.BankSimulator || s.purpose is Purpose.QrisSimulator) TextButton(onClick = vm::closeWeb) { Text("Selesai") } })
     }) { pad ->
         AndroidView(modifier = Modifier.padding(pad).fillMaxSize(), factory = { ctx ->
             WebView(ctx).apply {

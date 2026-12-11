@@ -94,6 +94,27 @@ const providers = {
       vaStatus: '/v1.0/transfer-va/status',
     },
   }),
+  // QRIS MPM dinamis (BI SNAP) lewat bank/PJP acquirer. Path mengikuti standar SNAP BI;
+  // tiap acquirer bisa menambah prefiks (contoh BRI: /v1.0/qr-dynamic-mpm/...), sesuaikan saat onboarding.
+  qris: snapProvider('qris', {
+    name: 'QRIS',
+    paths: {
+      tokenB2B: '/v1.0/access-token/b2b',
+      generate: '/v1.0/qr/qr-mpm-generate',
+      query: '/v1.0/qr/qr-mpm-query',
+    },
+  }),
+};
+
+// Data merchant QRIS: NMID, nama, kota, MCC diberikan acquirer setelah merchant terdaftar.
+const QRIS = {
+  acquirer: env('QRIS_ACQUIRER_NAME', 'Bank acquirer'),
+  merchantName: env('QRIS_MERCHANT_NAME', 'RUMAYSHO ACADEMY'),
+  merchantCity: env('QRIS_MERCHANT_CITY', 'BOGOR'),
+  nmid: env('QRIS_NMID', 'ID1026000000001'),
+  mcc: env('QRIS_MCC', '8299'), // 8299: jasa pendidikan
+  terminalId: env('QRIS_TERMINAL_ID', 'A01'),
+  validityMinutes: Number(env('QRIS_VALIDITY_MINUTES', 15)),
 };
 
 // Kode perusahaan (prefix VA) per bank: diberikan bank saat onboarding.
@@ -105,6 +126,6 @@ const VA_PREFIX = {
 
 module.exports = {
   ROOT, APP_PORT, SIM_PORT, SIM_BASE, APP_PUBLIC_URL, APP_RETURN_SCHEME, KEY_DIR,
-  merchantPrivateKey, providers, VA_PREFIX,
+  merchantPrivateKey, providers, VA_PREFIX, QRIS,
   MOCK_MODE: env('MOCK_MODE', 'true') === 'true',
 };
